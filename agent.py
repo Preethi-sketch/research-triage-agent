@@ -190,5 +190,4 @@ def build_triage_brief(state: AgentState) -> str:
                 f"{err.message} ({err.timestamp_utc})"
             )
 
-    return "
-".join(lines)
+    return "\n".join(lines)
