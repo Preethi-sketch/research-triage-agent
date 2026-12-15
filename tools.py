@@ -30,7 +30,7 @@ def _fetch_json(url: str, timeout: int = 6) -> dict:
 
 def search_local_kb(query: str) -> str:
     q = query.lower().strip()
-    keywords = [w.strip(".,?!:;()"'") for w in q.split()]
+    keywords = [w.strip(".,?!:;()\042'") for w in q.split()]
     keywords = [w for w in keywords if len(w) > 2 and w not in STOPWORDS]
 
     matches = []
