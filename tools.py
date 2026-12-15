@@ -17,6 +17,15 @@ LOCAL_KB = {
     ]
 }
 
+HEADERS = {"User-Agent": "ResearchTriageAgent/1.0 (educational-demo@example.com)"}
+
+
+def _fetch_json(url: str, timeout: int = 6) -> dict:
+    req = urllib.request.Request(url, headers=HEADERS)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
 def search_local_kb(query: str) -> str:
     q = query.lower().strip()
     matches = []
@@ -27,19 +36,35 @@ def search_local_kb(query: str) -> str:
         return f"No local notes matched '{query}'."
     return "Local KB Findings: " + " | ".join(matches)
 
+
+def wikipedia_summary_lookup(query: str) -> str:
+    cleaned = query.strip()
+    for prefix in [
+        "Core concepts and overview of ",
+        "Key perspectives, debates, or challenges in ",
+        "Practical applications and evaluation of ",
+    ]:
+        if cleaned.lower().startswith(prefix.lower()):
+            cleaned = cleaned[len(prefix):].strip()
+
+    encoded = urllib.parse.quote(cleaned.replace(" ", "_"))
+    url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{encoded}"
+    data = _fetch_json(url, timeout=6)
+    extract = (data.get("extract") or "").strip()
+    if extract:
+        return f"Wikipedia Summary ({data.get('title', cleaned)}): {extract}"
+    return ""
+
+
 def web_summary_lookup(query: str, force_fail: bool = False) -> str:
-    # force_fail lets us test error handling and fallback deterministically
     if force_fail:
         raise TimeoutError("Simulated external search timeout")
 
     encoded = urllib.parse.quote(query)
-    url = f"https://api.duckduckgo.com/?q={encoded}&format=json&no_html=1&skip_disambig=1"
-    req = urllib.request.Request(url, headers={"User-Agent": "ResearchTriageAgent/1.0"})
+    ddg_url = f"https://api.duckduckgo.com/?q={encoded}&format=json&no_html=1&skip_disambig=1"
+    data = _fetch_json(ddg_url, timeout=6)
 
-    with urllib.request.urlopen(req, timeout=5) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-
-    abstract = data.get("AbstractText") or ""
+    abstract = (data.get("AbstractText") or "").strip()
     if abstract:
         return f"Web Summary: {abstract}"
 
@@ -51,4 +76,8 @@ def web_summary_lookup(query: str, force_fail: bool = False) -> str:
     if related:
         return "Web Related: " + " | ".join(related)
 
-    return f"No instant web abstract found for '{query}'."
+    wiki_summary = wikipedia_summary_lookup(query)
+    if wiki_summary:
+        return wiki_summary
+
+    return f"No instant web summary found for '{query}'."

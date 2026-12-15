@@ -34,15 +34,15 @@ class AgentState(BaseModel):
     findings: List[Finding] = Field(default_factory=list)
     errors: List[ErrorRecord] = Field(default_factory=list)
     skipped_duplicates: int = 0
-    status: str = "initialized"  # initialized | in_progress | paused_max_steps | completed
+    status: str = "initialized"
 
 
 def plan_sub_questions(topic: str) -> List[str]:
     clean = topic.strip()
     return [
-        f"Core concepts and workflow for {clean}",
-        f"Common failure modes and edge cases in {clean}",
-        f"How to evaluate reliability and quality for {clean}",
+        f"Core concepts and overview of {clean}",
+        f"Key perspectives, debates, or challenges in {clean}",
+        f"Practical applications and evaluation of {clean}",
     ]
 
 
@@ -77,11 +77,11 @@ def gather_for_sub_question(
 ) -> tuple[Finding, ErrorRecord | None]:
     try:
         web_result = web_summary_lookup(question, force_fail=simulate_web_failure)
-        if "No instant web abstract found" not in web_result:
+        if "No instant web summary found" not in web_result:
             finding = Finding(
                 sub_question=question,
                 source_used="web_summary_lookup",
-                summary=web_result[:350],
+                summary=web_result[:450],
                 fallback_triggered=False,
             )
             return finding, None
@@ -97,7 +97,7 @@ def gather_for_sub_question(
         finding = Finding(
             sub_question=question,
             source_used="search_local_kb (fallback)",
-            summary=f"[Fallback after {err_record.error_type}] {kb_fallback[:300]}",
+            summary=f"[Fallback after {err_record.error_type}] {kb_fallback[:400]}",
             fallback_triggered=True,
         )
         return finding, err_record
@@ -106,7 +106,7 @@ def gather_for_sub_question(
     finding = Finding(
         sub_question=question,
         source_used="search_local_kb",
-        summary=kb_result[:350],
+        summary=kb_result[:450],
         fallback_triggered=False,
     )
     return finding, None
@@ -124,10 +124,6 @@ def run_triage_agent(
     if existing and existing.get("brief_id") == brief_id and existing.get("status") != "completed":
         state = AgentState(**existing)
         state.max_steps = max_steps
-        print(
-            f"[Resume] Loaded checkpoint for '{brief_id}' at sub-question "
-            f"{state.completed_index}/{len(state.sub_questions)}"
-        )
     else:
         state = AgentState(
             brief_id=brief_id,
@@ -137,18 +133,15 @@ def run_triage_agent(
             status="in_progress",
         )
         save_checkpoint(state)
-        print(f"[Start] Planned {len(state.sub_questions)} sub-questions for '{topic}'")
 
     while state.completed_index < len(state.sub_questions):
         if state.steps_used >= state.max_steps:
             state.status = "paused_max_steps"
             save_checkpoint(state)
-            print(f"[Stop] Reached max_steps={state.max_steps}. Checkpoint saved for later resume.")
             return state
 
         state.steps_used += 1
         current_q = state.sub_questions[state.completed_index]
-        print(f"[Step {state.steps_used}/{state.max_steps}] Researching: {current_q}")
 
         finding, err_record = gather_for_sub_question(
             current_q,
@@ -160,7 +153,6 @@ def run_triage_agent(
 
         if is_duplicate_finding(state, finding):
             state.skipped_duplicates += 1
-            print(f"[Dedup] Skipped duplicate finding for: {current_q}")
         else:
             state.findings.append(finding)
 
@@ -171,7 +163,6 @@ def run_triage_agent(
 
     state.status = "completed"
     save_checkpoint(state)
-    print(f"[Done] Completed all {len(state.sub_questions)} sub-questions.")
     return state
 
 
@@ -199,4 +190,5 @@ def build_triage_brief(state: AgentState) -> str:
                 f"{err.message} ({err.timestamp_utc})"
             )
 
-    return "\n".join(lines)
+    return "
+".join(lines)
