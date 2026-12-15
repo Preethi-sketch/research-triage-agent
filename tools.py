@@ -1,4 +1,5 @@
 import json
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -18,6 +19,7 @@ LOCAL_KB = {
 }
 
 HEADERS = {"User-Agent": "ResearchTriageAgent/1.0 (educational-demo@example.com)"}
+STOPWORDS = {"a", "an", "the", "of", "in", "on", "for", "to", "and", "or", "is", "are"}
 
 
 def _fetch_json(url: str, timeout: int = 6) -> dict:
@@ -28,10 +30,15 @@ def _fetch_json(url: str, timeout: int = 6) -> dict:
 
 def search_local_kb(query: str) -> str:
     q = query.lower().strip()
+    keywords = [w.strip(".,?!:;()"'") for w in q.split()]
+    keywords = [w for w in keywords if len(w) > 2 and w not in STOPWORDS]
+
     matches = []
     for topic, facts in LOCAL_KB.items():
-        if q in topic or any(word in topic for word in q.split()):
+        topic_words = set(topic.lower().split())
+        if topic.lower() in q or any(kw in topic_words for kw in keywords):
             matches.extend(facts)
+
     if not matches:
         return f"No local notes matched '{query}'."
     return "Local KB Findings: " + " | ".join(matches)
@@ -47,12 +54,31 @@ def wikipedia_summary_lookup(query: str) -> str:
         if cleaned.lower().startswith(prefix.lower()):
             cleaned = cleaned[len(prefix):].strip()
 
-    encoded = urllib.parse.quote(cleaned.replace(" ", "_"))
-    url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{encoded}"
-    data = _fetch_json(url, timeout=6)
-    extract = (data.get("extract") or "").strip()
-    if extract:
-        return f"Wikipedia Summary ({data.get('title', cleaned)}): {extract}"
+    candidates = [cleaned]
+    words = cleaned.split()
+    if len(words) > 2:
+        candidates.append(" ".join(words[-2:]))
+    if len(words) >= 2:
+        candidates.append(" ".join(words[-1:]))
+
+    for candidate in candidates:
+        encoded = urllib.parse.quote(candidate.strip().replace(" ", "_"))
+        url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{encoded}"
+        try:
+            data = _fetch_json(url, timeout=6)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                continue
+            raise
+
+        if data.get("type") == "disambiguation":
+            continue
+
+        extract = (data.get("extract") or "").strip()
+        if extract:
+            title = data.get("title", candidate)
+            return f"Wikipedia Summary ({title}): {extract}"
+
     return ""
 
 
@@ -62,19 +88,22 @@ def web_summary_lookup(query: str, force_fail: bool = False) -> str:
 
     encoded = urllib.parse.quote(query)
     ddg_url = f"https://api.duckduckgo.com/?q={encoded}&format=json&no_html=1&skip_disambig=1"
-    data = _fetch_json(ddg_url, timeout=6)
+    try:
+        data = _fetch_json(ddg_url, timeout=6)
+        abstract = (data.get("AbstractText") or "").strip()
+        if abstract:
+            return f"Web Summary: {abstract}"
 
-    abstract = (data.get("AbstractText") or "").strip()
-    if abstract:
-        return f"Web Summary: {abstract}"
+        related = []
+        for item in data.get("RelatedTopics", [])[:3]:
+            if isinstance(item, dict) and item.get("Text"):
+                related.append(item["Text"])
 
-    related = []
-    for item in data.get("RelatedTopics", [])[:3]:
-        if isinstance(item, dict) and item.get("Text"):
-            related.append(item["Text"])
-
-    if related:
-        return "Web Related: " + " | ".join(related)
+        if related:
+            return "Web Related: " + " | ".join(related)
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise
 
     wiki_summary = wikipedia_summary_lookup(query)
     if wiki_summary:
